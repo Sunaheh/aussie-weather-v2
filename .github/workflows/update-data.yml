@@ -1,0 +1,36 @@
+name: Update measured weather data
+
+# Relay: BOM station observations + warnings and ARPANSA measured UV are not
+# browser-fetchable (FTP / no CORS), so this job republishes them same-origin
+# as data/relay.json about every 10 minutes. The app staleness-checks the
+# payload and falls back to labelled modelled data if it is old or missing.
+on:
+  schedule:
+    - cron: "4,14,24,34,44,54 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch measured data
+        run: python3 scripts/update_data.py
+      - name: Commit if changed
+        run: |
+          git config user.name "aussie-weather-relay"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/relay.json
+          if git diff --cached --quiet; then
+            echo "No change"
+          else
+            git commit -m "Update measured weather data"
+            git push
+          fi
