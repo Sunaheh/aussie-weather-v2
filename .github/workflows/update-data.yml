@@ -32,5 +32,11 @@ jobs:
             echo "No change"
           else
             git commit -m "Update measured weather data"
-            git push
+            # Another run may have pushed while this one was fetching;
+            # rebase onto the latest main and retry rather than failing.
+            for attempt in 1 2 3; do
+              if git push; then break; fi
+              if [ "$attempt" = "3" ]; then exit 1; fi
+              git pull --rebase origin main
+            done
           fi
