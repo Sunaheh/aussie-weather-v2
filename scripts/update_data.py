@@ -18,6 +18,7 @@ Design rules:
 """
 import json
 import sys
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "relay.json"
-UA = "AussieWeather/2.0 (personal weather app; +https://github.com/Sunaheh/aussie-weather)"
+UA = "AussieWeather/2.0 (personal weather app; +https://github.com/Sunaheh/aussie-weather-v2)"
 
 OBS_PRODUCTS = {  # state -> BOM anonymous-FTP observation summary product
     "VIC": "IDV60920", "NSW": "IDN60920", "QLD": "IDQ60920", "SA": "IDS60920",
@@ -176,7 +177,21 @@ def fetch_warnings():
 
 # ---------------------------------------------------------------- ARPANSA UV
 def fetch_uv():
-    root = ET.fromstring(http_get("https://uvdata.arpansa.gov.au/xml/uvvalues.xml"))
+    # ARPANSA's server can be slow to answer from GitHub runners; retry
+    # with a longer timeout before giving up for this cycle.
+    last_err = None
+    raw = None
+    for attempt in range(3):
+        try:
+            raw = http_get("https://uvdata.arpansa.gov.au/xml/uvvalues.xml", timeout=45)
+            break
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+    if raw is None:
+        raise RuntimeError(f"ARPANSA fetch failed after 3 attempts: {last_err}")
+    root = ET.fromstring(raw)
     sites = []
     for loc in root.iter("location"):
         name = (loc.get("id") or "").strip()
