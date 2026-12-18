@@ -17,18 +17,18 @@
 <style>
 :root{
   --paper:#faf6ef; --ink:#1d1a16; --mut:#6f675a; --line:#e0d6c3; --acc:#b84a04;
-  --bar:#d8cfbc; --sheet:#fffdf8; --warn-bg:#fdf0e2; --ok:#2e7d32;
+  --bar:#d8cfbc; --sheet:#fffdf8; --ok:#2e7d32;
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --paper:#171310; --ink:#f2ead9; --mut:#a89d89; --line:#38301f; --acc:#ff8a2a;
-    --bar:#3a3227; --sheet:#211b16; --warn-bg:#2e2114; --ok:#7fc97f;
+    --bar:#3a3227; --sheet:#211b16; --ok:#7fc97f;
   }
 }
 :root[data-theme="dark"]{
   --paper:#171310; --ink:#f2ead9; --mut:#a89d89; --line:#38301f; --acc:#ff8a2a;
-  --bar:#3a3227; --sheet:#211b16; --warn-bg:#2e2114; --ok:#7fc97f;
+  --bar:#3a3227; --sheet:#211b16; --ok:#7fc97f;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;background:var(--paper);color:var(--ink);font-family:var(--sans);height:100%;overscroll-behavior-y:contain;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
@@ -47,13 +47,6 @@ a{color:var(--acc)}
 .place-actions button:active{color:var(--acc)}
 .dateline{font-size:11.5px;color:var(--mut);line-height:1.45;margin-top:7px;padding-bottom:10px;border-bottom:2.5px solid var(--ink)}
 .dateline b{color:var(--ink);font-weight:600}
-/* Warnings */
-.warnings{flex-shrink:0}
-.warn{padding:9px 20px;background:var(--warn-bg);border-bottom:1px solid var(--line);font-size:13px;line-height:1.45}
-.warn b{color:var(--acc);text-transform:uppercase;font-size:10.5px;letter-spacing:1.2px;display:block;margin-bottom:2px}
-.warn a{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:2px}
-.warn .when{color:var(--mut);font-size:11.5px}
-.warn-check{padding:8px 20px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}
 /* Views */
 .view{flex:1;overflow-y:auto;display:none;padding:4px 20px 30px;overscroll-behavior-y:contain}
 .view.active{display:block}
@@ -162,7 +155,6 @@ a{color:var(--acc)}
     <div class="dateline" id="dateline">Loading…</div>
   </header>
 
-  <div class="warnings" id="warnings"></div>
 
   <!-- FORECAST -->
   <main id="tab-weather" class="view active">
@@ -250,7 +242,7 @@ a{color:var(--acc)}
     <p><b>Harbour tide key (optional).</b> Tides are modelled by default. For official harbour-station extremes, paste a free key from stormglass.io (10 calls/day, cached 12 hrs). Stored only on this device.</p>
     <input id="sgKeyInput" placeholder="Stormglass API key (optional)" autocomplete="off">
     <button class="text-btn" onclick="saveSettings()">Save</button>
-    <p style="margin-top:18px">Everything else in this app is free and needs no key. Measured data (BOM station observations, BOM warnings, ARPANSA UV) arrives via a small relay that refreshes about every 10 minutes; if it's stale, the app says so and falls back to modelled figures, labelled as modelled.</p>
+    <p style="margin-top:18px">Everything else in this app is free and needs no key. Measured data (BOM station observations, ARPANSA UV) arrives via a small relay that refreshes about every 10 minutes; if it's stale, the app says so and falls back to modelled figures, labelled as modelled.</p>
   </div>
 </div>
 
@@ -481,22 +473,6 @@ function nearestUvSite(){
   if (!best || bd > 150) return null;
   return { site: best, km: Math.round(bd) };
 }
-function renderWarnings(){
-  const box = document.getElementById("warnings");
-  const st = stateFromName(state.name);
-  const w = relay && relay.warnings && relay.warnings[st];
-  if (w && relayFresh(180) && Array.isArray(w.items)){
-    if (!w.items.length){
-      box.innerHTML = `<div class="warn-check">No BOM warnings listed for ${st} as at ${fmtTime(relay.generated_at)} · <a href="https://www.bom.gov.au/weather/warnings/" target="_blank" rel="noopener">check BOM</a></div>`;
-      return;
-    }
-    box.innerHTML = w.items.slice(0,4).map(i =>
-      `<div class="warn"><b>BOM warning · ${st}</b><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.title)}</a> <span class="when">issued ${esc(fmtTime(i.published))}</span></div>`
-    ).join("");
-    return;
-  }
-  box.innerHTML = `<div class="warn-check">Warnings not loaded — <a href="https://www.bom.gov.au/weather/warnings/" target="_blank" rel="noopener">check current BOM warnings for ${st}</a> before relying on this app.</div>`;
-}
 
 /* ---------- moon (computed, labelled) ---------- */
 function moonInfo(now){
@@ -692,7 +668,7 @@ async function loadWeather(){
       Hourly and 7-day forecasts are the <b>ECMWF IFS model</b> via Open-Meteo — a forecast, not a BOM town forecast.
       UV now is ${uvHit ? `<b>measured</b> by ARPANSA at ${esc(uvHit.site.name)}` : "<b>modelled</b>"}; UV peak and protection window are modelled.
       Air quality is the modelled European AQI. Tides are modelled unless a Stormglass key is set.
-      Radar is observed (RainViewer composite). Warnings, when shown, are BOM's own words via its RSS feed.</div>`;
+      Radar is observed (RainViewer composite).</div>`;
 
   renderUv({ uv, todayIdx, uvNow, uvNowLabel, uvPeak, uvPeakTime, protStart, protEnd,
            sunrise: ec.daily.sunrise[todayIdx], sunset: ec.daily.sunset[todayIdx] });
@@ -969,7 +945,6 @@ async function refreshAll(showPtr){
   if (showPtr) ptr.classList.add("show");
   try {
     await loadRelay();
-    renderWarnings();
     await loadTides().catch(() => {});   /* first, so the ledger's next-tide line is ready */
     await loadWeather();
     if (currentTab === "radar" && radarMap) radarMap.setView([state.lat, state.lon], Math.max(radarMap.getZoom(),7));
