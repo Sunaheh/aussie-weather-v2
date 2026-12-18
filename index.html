@@ -404,11 +404,54 @@ function useGPS(){
 
 /* ---------- relay (measured data, optional & staleness-checked) ---------- */
 let relay = null;
+const UV_SITE_COORDS = {
+  "Adelaide":[-34.93,138.60], "Alice Springs":[-23.80,133.89],
+  "Brisbane":[-27.47,153.03], "Canberra":[-35.28,149.13],
+  "Darwin":[-12.46,130.84], "Emerald":[-23.53,148.16],
+  "Gold Coast":[-28.02,153.40], "Melbourne":[-37.81,144.96],
+  "Newcastle":[-32.93,151.78], "Perth":[-31.95,115.86],
+  "Sydney":[-33.87,151.21], "Townsville":[-19.26,146.77]
+};
+async function loadArpansaDirect(){
+  /* The relay's GitHub runner (US) times out reaching ARPANSA, but the
+     feed is published for app developers and usually answers Australian
+     browsers directly. Try it; any failure (incl. CORS) just falls back. */
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch("https://uvdata.arpansa.gov.au/xml/uvvalues.xml",
+      { cache:"no-store", signal: ctl.signal });
+    clearTimeout(timer);
+    if (!r.ok) return null;
+    const doc = new DOMParser().parseFromString(await r.text(), "text/xml");
+    const sites = [];
+    doc.querySelectorAll("location").forEach(loc => {
+      const name = (loc.getAttribute("id") || "").trim();
+      const coords = UV_SITE_COORDS[name];
+      if (!coords) return;
+      const idx = parseFloat((loc.querySelector("index")?.textContent || "").trim());
+      const status = (loc.querySelector("status")?.textContent || "").trim().toLowerCase();
+      const utc = (loc.querySelector("utcdatetime")?.textContent || "").trim();
+      const m = utc.match(/^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2})$/);
+      sites.push({ name, lat: coords[0], lon: coords[1],
+        index: Number.isFinite(idx) ? idx : null, status: status || "unknown",
+        observed_at: m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00Z` : null });
+    });
+    return sites.length ? sites : null;
+  } catch(e){ return null; }
+}
 async function loadRelay(){
   try {
     const r = await fetch("data/relay.json", { cache:"no-cache" });
     if (r.ok) relay = await r.json();
   } catch(e){ relay = null; }
+  if (!relay || !Array.isArray(relay.uv) || !relay.uv.length){
+    const direct = await loadArpansaDirect();
+    if (direct){
+      if (!relay) relay = { generated_at: null, observations: [], warnings: {}, uv: [] };
+      relay.uv = direct;
+    }
+  }
   return relay;
 }
 function relayFresh(maxMins){
