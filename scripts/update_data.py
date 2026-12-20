@@ -8,6 +8,8 @@ directly (no CORS / FTP), and writes data/relay.json next to the app:
                                 ftp.bom.gov.au/anon/gen/fwo/ID?60920.xml
   - BOM warnings              : official RSS feeds per state (reg.bom.gov.au)
   - ARPANSA measured UV       : uvdata.arpansa.gov.au/xml/uvvalues.xml
+  - BOM precis town forecast  : anonymous FTP ID? precis XML packages,
+                                with town coordinates from IDM00013.dbf
 
 Design rules:
   - Each source is independent. On failure the previous payload for that
@@ -39,6 +41,10 @@ WARNING_FEEDS = {  # state -> BOM warnings RSS (official feeds)
     "QLD": "IDZ00056.warnings_qld", "WA": "IDZ00060.warnings_wa",
     "SA": "IDZ00057.warnings_sa", "TAS": "IDZ00058.warnings_tas",
     "NT": "IDZ00055.warnings_nt", "ACT": "IDZ00085.warnings_act",
+}
+PRECIS_PRODUCTS = {  # state -> BOM precis forecast XML package
+    "VIC": "IDV10753", "NSW": "IDN11060", "QLD": "IDQ11295", "SA": "IDS10044",
+    "WA": "IDW14199", "TAS": "IDT16710", "NT": "IDD10207",
 }
 # ARPANSA detector locations (approx. city coordinates; feed has no coords)
 UV_SITES = {
@@ -214,6 +220,124 @@ def fetch_uv():
     return sites
 
 
+# ---------------------------------------------------------------- BOM precis
+def parse_dbf_coords(data):
+    """Minimal dBase III reader: AAC -> (lat, lon) from IDM00013.dbf.
+    Field names vary between releases, so detect them."""
+    import struct
+    if len(data) < 32:
+        return {}
+    nrec = struct.unpack_from("<I", data, 4)[0]
+    hlen = struct.unpack_from("<H", data, 8)[0]
+    rlen = struct.unpack_from("<H", data, 10)[0]
+    fields = []
+    off = 32
+    while off + 32 <= len(data) and data[off] != 0x0D:
+        name = data[off:off+11].split(b"\x00")[0].decode("ascii", "ignore").strip().upper()
+        flen = data[off+16]
+        fields.append((name, flen))
+        off += 32
+    def find(*names):
+        for i, (n, _) in enumerate(fields):
+            if n in names:
+                return i
+        return None
+    ia = find("AAC", "AAC_CODE", "CODE")
+    ilat = find("LAT", "LATITUDE")
+    ilon = find("LON", "LONG", "LONGITUDE")
+    if ia is None or ilat is None or ilon is None:
+        return {}
+    starts, pos = [], 1
+    for _, flen in fields:
+        starts.append(pos); pos += flen
+    out = {}
+    for r in range(nrec):
+        rec = data[hlen + r*rlen: hlen + (r+1)*rlen]
+        if len(rec) < rlen or rec[0:1] == b"*":
+            continue
+        def val(i):
+            return rec[starts[i]:starts[i]+fields[i][1]].decode("ascii", "ignore").strip()
+        aac, lat, lon = val(ia), fnum(val(ilat)), fnum(val(ilon))
+        if aac and lat is not None and lon is not None:
+            out[aac] = (lat, lon)
+    return out
+
+
+def parse_precis_xml(data, state, coords):
+    root = ET.fromstring(data)
+    towns = []
+    for area in root.iter("area"):
+        if area.get("type") not in (None, "location"):
+            continue
+        name = (area.get("description") or "").strip()
+        aac = (area.get("aac") or "").strip()
+        periods = area.findall("forecast-period")
+        if not name or not periods:
+            continue
+        days = []
+        for per in periods:
+            start = per.get("start-time-local") or ""
+            vals = {}
+            for el in list(per):
+                t = el.get("type")
+                if t and el.text and el.text.strip():
+                    vals[t] = el.text.strip()
+            if not vals:
+                continue
+            pop = vals.get("probability_of_precipitation", "").rstrip("%")
+            days.append({
+                "date": start[:10],
+                "min": fnum(vals.get("air_temperature_minimum")),
+                "max": fnum(vals.get("air_temperature_maximum")),
+                "precis": vals.get("precis"),
+                "rain_chance": fnum(pop),
+                "rain_range": vals.get("precipitation_range"),
+                "icon": vals.get("forecast_icon_code"),
+            })
+        if not days:
+            continue
+        lat, lon = coords.get(aac, (None, None))
+        towns.append({"name": name, "state": state, "aac": aac,
+                      "lat": lat, "lon": lon, "days": days})
+    return towns
+
+
+def fetch_precis():
+    towns, errors = [], []
+    ftp = FTP("ftp.bom.gov.au", timeout=30)
+    try:
+        ftp.login()
+        coords = {}
+        try:
+            buf = BytesIO()
+            ftp.retrbinary("RETR /anon/home/adfd/spatial/IDM00013.dbf", buf.write)
+            coords = parse_dbf_coords(buf.getvalue())
+            if not coords:
+                errors.append("IDM00013.dbf: no coordinates parsed")
+        except Exception as e:
+            errors.append(f"IDM00013.dbf: {e}")
+        ftp.cwd("/anon/gen/fwo")
+        for state, product in PRECIS_PRODUCTS.items():
+            try:
+                buf = BytesIO()
+                ftp.retrbinary(f"RETR {product}.xml", buf.write)
+                got = parse_precis_xml(buf.getvalue(), state, coords)
+                if got:
+                    towns.extend(got)
+                else:
+                    errors.append(f"{product}: parsed 0 towns")
+            except Exception as e:
+                errors.append(f"{product}: {e}")
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            pass
+    if not towns:
+        raise RuntimeError("; ".join(errors) or "no precis towns parsed")
+    return towns, errors
+
+
 # ---------------------------------------------------------------- main
 def main():
     previous = {}
@@ -225,12 +349,14 @@ def main():
     payload = {"generated_at": now_iso(), "sources": {},
                "observations": previous.get("observations", []),
                "warnings": previous.get("warnings", {}),
-               "uv": previous.get("uv", [])}
+               "uv": previous.get("uv", []),
+               "precis": previous.get("precis", [])}
 
     jobs = [
         ("bom_observations", fetch_observations, "observations"),
         ("bom_warnings", fetch_warnings, "warnings"),
         ("arpansa_uv", lambda: (fetch_uv(), []), "uv"),
+        ("bom_precis", fetch_precis, "precis"),
     ]
     failures = 0
     for key, fn, field in jobs:
