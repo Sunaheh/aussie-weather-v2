@@ -1,12 +1,13 @@
 name: Update measured weather data
 
-# Relay: BOM station observations + warnings and ARPANSA measured UV are not
-# browser-fetchable (FTP / no CORS), so this job republishes them same-origin
-# as data/relay.json about every 10 minutes. The app staleness-checks the
-# payload and falls back to labelled modelled data if it is old or missing.
+# Relay: BOM station observations are not browser-fetchable (FTP), so this
+# job republishes them same-origin as data/relay.json about every 10
+# minutes. Triggered by cron-job.org via workflow_dispatch — GitHub's own
+# schedule was removed because it fired only occasionally and its runs
+# collided with the cron-job.org runs, causing push-race failures.
+# The app staleness-checks the payload and falls back to labelled
+# modelled data if it is old or missing.
 on:
-  schedule:
-    - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -27,16 +28,25 @@ jobs:
         run: |
           git config user.name "aussie-weather-relay"
           git config user.email "actions@users.noreply.github.com"
-          git add data/relay.json
-          if git diff --cached --quiet; then
-            echo "No change"
-          else
+          cp data/relay.json /tmp/relay.json
+          # Conflict-proof: always rebuild the commit on top of the latest
+          # main with this run's freshly fetched file, so overlapping runs
+          # can never merge-conflict on the generated JSON.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            cp /tmp/relay.json data/relay.json
+            git add data/relay.json
+            if git diff --cached --quiet; then
+              echo "No change"
+              exit 0
+            fi
             git commit -m "Update measured weather data"
-            # Another run may have pushed while this one was fetching;
-            # rebase onto the latest main and retry rather than failing.
-            for attempt in 1 2 3; do
-              if git push; then break; fi
-              if [ "$attempt" = "3" ]; then exit 1; fi
-              git pull --rebase origin main
-            done
-          fi
+            if git push; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "Push raced another run (attempt $attempt); retrying on latest main"
+          done
+          echo "Push failed after 3 attempts" >&2
+          exit 1
